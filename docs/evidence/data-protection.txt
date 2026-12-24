@@ -1,0 +1,57 @@
+DATA PROTECTION LAB - 2026-11-21T22:41:01Z - PHP 8.5.12, libsodium 1.0.18
+All data below is fabricated. The cipher is the real application class, with a throw-away key.
+
+== 1. BEFORE: what a stolen dump looks like when data is stored the naive way
+   users(id, email, password)                         -- plaintext
+   1 | user1@lab.example  | sunshine1
+   2 | user2@lab.example  | Winter2026!
+   3 | user3@lab.example  | qwerty123
+   users(id, email, password_md5)                     -- fast unsalted hash
+   1 | user1@lab.example  | d5c0607301ad5d5c1528962a83992ac8
+   2 | user2@lab.example  | 7619c1c6c96b633cec8ce4a1a23e6a9b
+   3 | user3@lab.example  | 3fc0a7acf087f549ac2b266baf94b8b1
+   reviews(id, comments)                              -- plaintext
+   42 | Strong method, but the budget for the second year is inflated and the PI has a conflict of interest.
+   43 | Weak statistics. I would not fund this. Please keep my name out of the feedback.
+   attacker, dictionary of 10 words against the MD5 column: 2 of 3 passwords recovered in 0.008 ms
+   plaintext password column: 3 of 3 readable with no effort; plaintext comments: 2 of 2 readable.
+PASS  BEFORE: plaintext and MD5 storage lose the passwords (as expected for an insecure baseline)
+
+== 2. AFTER: passwords as Argon2id (the call used by App\Auth\Authenticator::hash)
+   1 | user1@lab.example  | $argon2id$v=19$m=65536,t=4,p=1$VHZqZXd4ZmdaOWpCelhaMg$Q88HHFU/QqjnVUFVCd1SLCP0NYDaphPdEJusFVY/iqo
+   2 | user2@lab.example  | $argon2id$v=19$m=65536,t=4,p=1$QlJzWG5GVi50dTRzMmZiMA$7Lv8X9MczMC2GwnyacqdtUMicp4QrLYqIFPyzU5gBQI
+   3 | user3@lab.example  | $argon2id$v=19$m=65536,t=4,p=1$bWxsWE9vbjJqOXlMeFFrLw$iFaP7/zIHuCzJdxm30QokY+UL0bcv4VjcNOCV+f53Zw
+PASS  AFTER: the stored value is an Argon2id PHC string, not the password
+PASS  AFTER: the same password hashed twice gives different values (random salt)
+PASS  AFTER: the right password verifies, a wrong one does not
+   cost parameters: memory 65536 KiB, iterations 4, threads 1
+   same dictionary against Argon2id: 2 of 3 recovered, 18 hash computations, 4079 ms
+   Two weak passwords still fall to a dictionary: hashing slows an attacker down, it cannot rescue a guessable password.
+   That is why the application also throttles online guessing (findings F02 and F04) and offers a second factor.
+
+== 3. Cost of one password guess for each storage method (measured here, single thread)
+   MD5                   3866826 guesses / second
+   SHA-256               4162603 guesses / second
+   Argon2id                  4.4 guesses / second   (about 880998x slower than MD5)
+   Space of 8 lowercase letters (2.09e11 candidates), one thread:
+     MD5       15.0 hours
+     SHA-256   13.9 hours
+     Argon2id  1509 years
+JSON {"md5":3866826,"sha256":4162603,"argon2id":4.39}
+PASS  AFTER: Argon2id is at least 1000 times slower per guess than MD5
+
+== 4. AFTER: review comments encrypted before they reach the database (App\Security\FieldCipher)
+   reviews(id, comments_enc)                          -- what the database, a dump or a DBA now sees
+   42 | v2:k1:kWftuEKUJl6BlAMo7wiF5OFbXUZ163hMVXae1os6oq45clsZILR0/zqCx0/jLsD0RO7eHD0JC0sH4QqkNj2uIKsk5lcIZL...
+   43 | v2:k1:yFOrGAdfxDDtwibeTCJ6YOJiA/uxdZ2c52tJkSEu5TXpRgmbPAv1rr4gHO6wGzFUUzVBZDXslZVsHFJacrAN4YRNm+Mj6c...
+PASS  AFTER: the dump contains no readable fragment of any comment
+PASS  AFTER: the legitimate reader recovers the exact text
+PASS  AFTER: encrypting the same text twice gives different ciphertext (random nonce)
+PASS  Attack: copy the ciphertext of comment 42 onto row 43 (swap attack) is refused -> Ciphertext failed authentication (wrong key, wrong row, or tampering).
+PASS  Attack: flip one character of the stored value (tampering) is refused -> Ciphertext failed authentication (wrong key, wrong row, or tampering).
+PASS  Attack: relabel the value with another key id in the header is refused -> Ciphertext was made with key 'k9', which is not in the keyring.
+PASS  Attack: decrypt with a different key (database stolen, key not) is refused -> Ciphertext failed authentication (wrong key, wrong row, or tampering).
+PASS  Rotation: after adding key k2 the active key is k2 and the old value still decrypts
+PASS  Rotation: re-encrypted value carries the new key id (k2)
+
+RESULT: all checks passed
