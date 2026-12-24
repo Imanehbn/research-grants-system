@@ -1,4 +1,4 @@
-FROM php:8.5-apache
+FROM php:8.6-apache
 ARG APP_UID=1000
 
 # pdo_pgsql is the only extra extension. Unused Apache modules are disabled
